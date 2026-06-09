@@ -10,7 +10,14 @@ GEOMETRY_SYSTEM_PROMPT = """你是一位几何图形编程专家，擅长将几�
 - 原点在左下角，x 轴向右，y 轴向上
 - 单位长度为 1，所有坐标按比例缩放到 [0, 10] 区间
 - 点用大写字母标记（A, B, C, D...）
-- 辅助线用虚线表示"""
+- 辅助线用虚线表示
+
+重要规则：
+- 你只能输出一个合法的 JSON 对象，不要输出任何其他文字
+- 不要在 JSON 前后添加解释性文字
+- 所有坐标必须是数字（浮点数），不要用字符串
+- 如果题目信息不足以精确绘图，根据常见的几何关系做合理假设
+- 确保 JSON 格式完全正确：所有键名用双引号，没有尾随逗号"""
 
 GEOMETRY_USER_PROMPT = """请根据以下几何题目的描述，生成精确的绘图参数：
 
@@ -24,10 +31,10 @@ GEOMETRY_USER_PROMPT = """请根据以下几何题目的描述，生成精确的
 3. 如需辅助线，标注辅助线的端点和样式
 4. 添加必要的文字标注（边长、角度等）
 
-输出 JSON 格式：
+输出 JSON 格式（注意：所有花括号都是 JSON 的一部分，不需要转义）：
 ```json
 {{
-    "type": "triangle/quadrilateral/circle/composite",
+    "type": "triangle",
     "points": [
         {{"name": "A", "x": 1.0, "y": 3.0}},
         {{"name": "B", "x": 5.0, "y": 3.0}},
@@ -45,10 +52,10 @@ GEOMETRY_USER_PROMPT = """请根据以下几何题目的描述，生成精确的
         {{"from": "D", "to": "E", "style": "dashed", "color": "red", "description": "辅助线描述"}}
     ],
     "labels": [
-        {{"text": "AB = 5cm", "position": {{"x": 3.0, "y": 2.5}}}
+        {{"text": "AB = 5cm", "position": {{"x": 3.0, "y": 2.5}}}}
     ],
     "annotations": [
-        {{"text": "作辅助线DE", "position": {{"x": 7.0, "y": 8.0}}}
+        {{"text": "作辅助线DE", "position": {{"x": 7.0, "y": 8.0}}}}
     ]
 }}
 ```"""

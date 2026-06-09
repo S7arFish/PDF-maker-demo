@@ -12,12 +12,210 @@ PDF 渲染工具 — 生产级实现
 
 import base64
 import hashlib
+import os
+import re
+import sys
 from pathlib import Path
 from typing import Any
 
 from jinja2 import Template
 
 from config import settings
+
+
+def _ensure_native_lib_path() -> None:
+    """
+    macOS 上 WeasyPrint 依赖的 pango/cairo/gobject 等原生库由 Homebrew 安装在
+    /opt/homebrew/lib（Apple Silicon）或 /usr/local/lib（Intel），但这些目录默认
+    不在 dyld 搜索路径中，导致 `import weasyprint` 抛 OSError（找不到 libgobject-2.0）。
+    在导入 weasyprint 之前补上 DYLD_FALLBACK_LIBRARY_PATH 即可让 dlopen 找到它们。
+    """
+    if sys.platform != "darwin":
+        return
+    existing = os.environ.get("DYLD_FALLBACK_LIBRARY_PATH", "")
+    parts = [p for p in existing.split(":") if p]
+    for candidate in ("/opt/homebrew/lib", "/usr/local/lib"):
+        if Path(candidate).is_dir() and candidate not in parts:
+            parts.append(candidate)
+    if parts:
+        os.environ["DYLD_FALLBACK_LIBRARY_PATH"] = ":".join(parts)
+
+
+# ─────────────────────── LaTeX → HTML 转换 ───────────────────────
+
+# LaTeX 命令 → Unicode 映射
+_LATEX_SYMBOLS = {
+    r"\times": "×", r"\div": "÷", r"\pm": "±", r"\mp": "∓",
+    r"\leq": "≤", r"\geq": "≥", r"\neq": "≠", r"\approx": "≈",
+    r"\equiv": "≡", r"\sim": "∼", r"\propto": "∝",
+    r"\infty": "∞", r"\partial": "∂", r"\nabla": "∇",
+    r"\sum": "∑", r"\prod": "∏", r"\int": "∫",
+    r"\sqrt": "√", r"\cdot": "·", r"\cdots": "⋯", r"\ldots": "…",
+    r"\angle": "∠", r"\triangle": "△", r"\degree": "°",
+    r"\circ": "°", r"\prime": "′",
+    r"\perp": "⊥", r"\parallel": "∥",
+    r"\cong": "≅", r"\simeq": "≃", r"\asymp": "≍",
+    r"\subset": "⊂", r"\supset": "⊃", r"\subseteq": "⊆", r"\supseteq": "⊇",
+    r"\in": "∈", r"\notin": "∉", r"\ni": "∋",
+    r"\cup": "∪", r"\cap": "∩", r"\emptyset": "∅",
+    r"\forall": "∀", r"\exists": "∃", r"\neg": "¬",
+    r"\land": "∧", r"\lor": "∨",
+    r"\alpha": "α", r"\beta": "β", r"\gamma": "γ", r"\delta": "δ",
+    r"\epsilon": "ε", r"\zeta": "ζ", r"\eta": "η", r"\theta": "θ",
+    r"\iota": "ι", r"\kappa": "κ", r"\lambda": "λ", r"\mu": "μ",
+    r"\nu": "ν", r"\xi": "ξ", r"\pi": "π", r"\rho": "ρ",
+    r"\sigma": "σ", r"\tau": "τ", r"\upsilon": "υ", r"\phi": "φ",
+    r"\chi": "χ", r"\psi": "ψ", r"\omega": "ω",
+    r"\Gamma": "Γ", r"\Delta": "Δ", r"\Theta": "Θ", r"\Lambda": "Λ",
+    r"\Pi": "Π", r"\Sigma": "Σ", r"\Phi": "Φ", r"\Psi": "Ψ", r"\Omega": "Ω",
+    r"\left": "", r"\right": "", r"\quad": " ", r"\qquad": "  ",
+    r"\text{": "", r"\mathrm{": "", r"\mathbf{": "", r"\operatorname{": "",
+    r"\,": " ", r"\;": " ", r"\!": "",
+    r"\{": "{", r"\}": "}", r"\_": "_", r"\#": "#", r"\&": "&",
+    r"\%": "%",
+}
+
+
+# ─────────────────────── Markdown → HTML 转换 ───────────────────────
+
+def _markdown_to_html(text: str) -> str:
+    """将简单 Markdown 转换为 HTML"""
+    if not text:
+        return text
+
+    s = text
+
+    # 保护已经存在的 HTML 标签（如 math-inline）
+    html_tags = []
+    def _save_tag(m):
+        html_tags.append(m.group(0))
+        return f"\x00TAG{len(html_tags)-1}\x00"
+    s = re.sub(r'<[^>]+>', _save_tag, s)
+
+    # **粗体** → <strong>
+    s = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', s)
+    # *斜体* → <em>
+    s = re.sub(r'\*(.+?)\*', r'<em>\1</em>', s)
+    # `代码` → <code>
+    s = re.sub(r'`(.+?)`', r'<code>\1</code>', s)
+
+    # 换行处理：
+    # 1. 数字编号开头（1. 2. 3.）→ 分步骤 div
+    s = re.sub(
+        r'(?<!\d)(\d+)\.\s+((?:\*\*)?[^。\n]{2,})',
+        r'</div>\n<div class="step"><span class="step-num">\1.</span> \2',
+        s
+    )
+
+    # 2. 中文句号后跟数字编号或新段落 → 换行
+    s = re.sub(r'。(\s*)(?=(?:\d+\.|[（(]))', '。</div>\n<div class="step">', s)
+
+    # 3. "**小标题**："模式 → 加粗标题后换行
+    s = re.sub(
+        r'<strong>([^<]+)</strong>\s*[：:]',
+        r'</div>\n<div class="step-title"><strong>\1</strong>：</div>\n<div class="step">',
+        s
+    )
+
+    # 恢复 HTML 标签
+    for i, tag in enumerate(html_tags):
+        s = s.replace(f"\x00TAG{i}\x00", tag)
+
+    return s
+
+
+def _latex_to_html(latex: str) -> str:
+    """将简单的 LaTeX 公式转换为 WeasyPrint 可渲染的 HTML"""
+    s = latex
+
+    # \frac{a}{b} → (a)/(b)
+    s = re.sub(r'\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}', r'(\1)/(\2)', s)
+
+    # \sqrt{x} → √(x)  和  \sqrt[n]{x} → ⁿ√(x)
+    s = re.sub(r'\\sqrt\s*\[([^\]]*)\]\s*\{([^{}]*)\}', r'<sup>\1</sup>√(\2)', s)
+    s = re.sub(r'\\sqrt\s*\{([^{}]*)\}', r'√(\1)', s)
+
+    # x^{2} → x²  (简单上标)
+    _SUPERS = str.maketrans('0123456789+-=()', '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾')
+    _SUBS = str.maketrans('0123456789+-=()', '₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎')
+
+    def _sup_repl(m):
+        exp = m.group(1).strip()
+        if len(exp) <= 3 and all(c in '0123456789+-=()' for c in exp):
+            return exp.translate(_SUPERS)
+        return f'<sup>{exp}</sup>'
+
+    def _sub_repl(m):
+        sub = m.group(1).strip()
+        if len(sub) <= 3 and all(c in '0123456789+-=()' for c in sub):
+            return sub.translate(_SUBS)
+        return f'<sub>{sub}</sub>'
+
+    s = re.sub(r'\^{([^{}]*)}', _sup_repl, s)
+    s = re.sub(r'\^{([^{}]*)}', _sup_repl, s)  # nested
+    s = re.sub(r'\^([a-zA-Z0-9])', lambda m: m.group(1).translate(_SUPERS), s)
+
+    s = re.sub(r'_{([^{}]*)}', _sub_repl, s)
+    s = re.sub(r'_{([^{}]*)}', _sub_repl, s)
+    s = re.sub(r'_([a-zA-Z0-9])', lambda m: m.group(1).translate(_SUBS), s)
+
+    # 替换 LaTeX 命令为 Unicode
+    for cmd, repl in _LATEX_SYMBOLS.items():
+        s = s.replace(cmd, repl)
+
+    # 清理多余花括号
+    s = s.replace('{', '').replace('}', '')
+
+    return s.strip()
+
+
+def _convert_latex_in_text(text: str) -> str:
+    """将文本中的 $...$ 和 $$...$$ LaTeX 公式转换为 HTML，同时处理残留 LaTeX"""
+    if not text:
+        return text
+
+    # 先处理没有 $ 包裹的残留 LaTeX 命令（如 \circ、90^\circ）
+    # 处理 90^\circ 这种模式 → 90°
+    text = re.sub(r'(\d+)\s*\^\\circ', r'\1°', text)
+    text = re.sub(r'(\d+)\\circ', r'\1°', text)
+    # 单独的 \circ
+    text = text.replace(r'\circ', '°')
+    # ∠CDB = 90^\circ 模式
+    text = re.sub(r'=\s*(\d+)\^\\circ', r'= \1°', text)
+
+    # 处理行间公式 $$...$$
+    def _display_repl(m):
+        formula = _latex_to_html(m.group(1))
+        return f'<div class="math-display">{formula}</div>'
+
+    text = re.sub(r'\$\$(.+?)\$\$', _display_repl, text, flags=re.DOTALL)
+
+    # 处理行内公式 $...$
+    def _inline_repl(m):
+        formula = _latex_to_html(m.group(1))
+        return f'<span class="math-inline">{formula}</span>'
+
+    text = re.sub(r'\$([^$]+?)\$', _inline_repl, text)
+
+    # 再处理一遍残留（有些 LaTeX 可能不在 $ 中）
+    for cmd, repl in _LATEX_SYMBOLS.items():
+        if cmd in text:
+            text = text.replace(cmd, repl)
+
+    return text
+
+
+def _format_solution_html(text: str) -> str:
+    """将解题文本转换为结构化的 HTML（Markdown → HTML + 分步骤）"""
+    if not text:
+        return text
+
+    # 先转 LaTeX
+    text = _convert_latex_in_text(text)
+    # 再转 Markdown
+    text = _markdown_to_html(text)
+
+    return text
 
 
 # ─────────────────────── HTML/CSS 模板 ───────────────────────
@@ -223,13 +421,45 @@ _LESSON_PLAN_TEMPLATE = """<!DOCTYPE html>
         /* ===== LaTeX 行内公式样式 ===== */
         .math-inline {
             font-style: italic;
-            font-family: "Times New Roman", serif;
+            font-family: "Times New Roman", "Songti SC", serif;
         }
 
         .math-display {
             text-align: center;
             margin: 0.5em 0;
-            font-family: "Times New Roman", serif;
+            font-family: "Times New Roman", "Songti SC", serif;
+        }
+
+        /* ===== 解析分步骤 ===== */
+        .step {
+            margin: 0.3em 0;
+            padding-left: 0.5em;
+            line-height: 1.8;
+        }
+
+        .step-num {
+            font-weight: bold;
+            color: {{ style.color_accent | default('#1a5276') }};
+            margin-right: 0.3em;
+        }
+
+        .step-title {
+            font-weight: bold;
+            color: {{ style.color_accent | default('#1a5276') }};
+            margin: 0.8em 0 0.3em 0;
+            padding: 0.2em 0;
+        }
+
+        .solution strong {
+            color: #2c3e50;
+        }
+
+        .solution code {
+            background: #f0f0f0;
+            padding: 1px 4px;
+            border-radius: 2px;
+            font-size: 0.9em;
+            font-family: "Menlo", "Consolas", monospace;
         }
     </style>
 </head>
@@ -345,7 +575,19 @@ def render_html(
     # 处理图片路径：转为 file:// URI 或 base64 内嵌
     categories = _process_image_paths(categories)
 
-    template = Template(_LESSON_PLAN_TEMPLATE)
+    # 处理 LaTeX 公式 + Markdown → HTML
+    for category in categories:
+        for sub in category.get("sub_topics", []):
+            for q in sub.get("questions", []):
+                # 题干和答案：只转 LaTeX
+                for key in ("stem", "answer"):
+                    if q.get(key):
+                        q[key] = _convert_latex_in_text(q[key])
+                # 解析：转 LaTeX + Markdown + 分步骤
+                if q.get("solution"):
+                    q["solution"] = _format_solution_html(q["solution"])
+
+    template = Template(_LESSON_PLAN_TEMPLATE, autoescape=False)
     html = template.render(
         title=title,
         subtitle=subtitle,
@@ -372,10 +614,20 @@ def pdf_render_tool(
     Returns:
         {"path": str, "size_kb": float}
     """
+    _ensure_native_lib_path()
     try:
         from weasyprint import HTML as WHTML
     except ImportError:
         return {"error": "WeasyPrint 未安装，请执行: pip install weasyprint"}
+    except OSError as e:
+        # 原生库（pango/cairo/gobject）加载失败 —— macOS 上通常是 Homebrew 库不在搜索路径
+        return {
+            "error": (
+                f"WeasyPrint 原生库加载失败: {e}. "
+                "macOS 请先执行 `brew install gobject-introspection cairo pango gdk-pixbuf`，"
+                "仍失败可设置 DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib"
+            )
+        }
 
     try:
         if output_path is None:

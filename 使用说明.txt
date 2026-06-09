@@ -1,0 +1,87 @@
+╔══════════════════════════════════════════╗
+║   AI 初中数学教案生成系统 — 使用说明     ║
+╚══════════════════════════════════════════╝
+
+
+【第一步：启动系统】
+
+  macOS 用户：
+    双击 "start.command" 文件，终端会自动打开并运行
+
+  Windows 用户：
+    双击 "start.bat" 文件
+
+  Linux 用户：
+    打开终端，进入此文件夹，运行: ./start.sh
+
+  首次启动会自动：
+    • 检查 Python 和 Node.js 是否已安装
+    • 询问你输入 API Key
+    • 自动安装所需依赖
+    • 启动前后端服务并打开浏览器
+
+
+【第二步：配置 API Key】
+
+  首次运行时，脚本会要求你选择 AI 模型提供商并输入对应的 API Key。
+
+  支持的 AI 提供商：
+    • Anthropic (Claude)  — 推荐，效果最好
+    • OpenAI (GPT)        — GPT-4o 等
+    • DeepSeek            — 国产，性价比高
+    • Ollama (本地模型)    — 完全免费，需本地安装 Ollama
+    • Google (Gemini)     — Google 大模型
+    • 小米 (MiMo)         — 小米大模型
+
+  如果你当时跳过了，也可以启动后在网页里配置：
+    1. 打开 http://localhost:5173
+    2. 点击右上角的齿轮图标 ⚙️
+    3. 选择 AI 提供商，填入 API Key 并保存
+
+  其他可选 API Key：
+    • Tavily（联网搜题）: https://tavily.com/
+    • Mathpix（OCR 识别试卷）: https://mathpix.com/
+
+
+【第三步：生成教案】
+
+  1. 选择数据来源：
+     • 网络搜索 — 从网上搜真题（需要 Tavily API Key）
+     • 本地题库 — 用已导入的题目（只需 Anthropic Key）
+     • 上传试卷 — 拍照/扫描的试卷（需要 Mathpix Key）
+
+  2. 选择年级、知识点、难度、题目数量
+
+  3. 点击"开始生成"
+
+  4. 等待 AI 处理（通常 1-3 分钟）
+
+  5. 完成后可以在线预览或下载 PDF
+
+
+【停止系统】
+
+  macOS/Linux：在终端按 Ctrl+C
+
+  Windows：分别关闭 "后端服务" 和 "前端服务" 两个窗口
+
+
+【常见问题】
+
+  Q: 提示 "Python 未找到" 怎么办？
+  A: 去 https://www.python.org/downloads/ 下载安装 Python 3.11+
+     Windows 用户安装时记得勾选 "Add Python to PATH"
+
+  Q: 提示 "Node.js 未找到" 怎么办？
+  A: 去 https://nodejs.org/ 下载安装 Node.js 18+
+
+  Q: 生成的 PDF 中文显示方块/乱码？
+  A: macOS 一般没问题。Linux 需要安装中文字体：
+     sudo apt install fonts-wqy-zenhei
+
+  Q: 后端启动报错？
+  A: 可能是依赖没装全，删除 backend/.venv 文件夹后重新运行启动脚本
+
+  Q: 前端打不开？
+  A: 确认后端（端口 8000）和前端（端口 5173）都在运行
+     也可能是端口被占用，关闭占用该端口的程序即可

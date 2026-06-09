@@ -3,11 +3,12 @@
 负责联网搜索或本地 RAG 检索，获取原始题目数据
 """
 
+import asyncio
 import json
 from typing import Any
 
-from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import SystemMessage, HumanMessage
+from llm_factory import create_llm, ainvoke_with_retry
 
 from models.state import AgentState
 from config import settings
@@ -51,12 +52,7 @@ async def retrieval_node(state: dict[str, Any]) -> dict[str, Any]:
 
         # 用 LLM 从搜索结果中提取结构化题目
         try:
-            llm = ChatAnthropic(
-                model=settings.llm_model,
-                api_key=settings.anthropic_api_key,
-                temperature=0.3,
-                max_tokens=4096,
-            )
+            llm = create_llm(temperature=0.3, max_tokens=4096)
 
             search_text = format_search_results(all_search_results)
             user_prompt = RETRIEVAL_USER_PROMPT.format(
@@ -68,10 +64,15 @@ async def retrieval_node(state: dict[str, Any]) -> dict[str, Any]:
                 source_content=search_text,
             )
 
-            response = await llm.ainvoke([
-                SystemMessage(content=RETRIEVAL_SYSTEM_PROMPT),
-                HumanMessage(content=user_prompt),
-            ])
+            response = await ainvoke_with_retry(
+                llm,
+                [
+                    SystemMessage(content=RETRIEVAL_SYSTEM_PROMPT),
+                    HumanMessage(content=user_prompt),
+                ],
+                timeout=150,
+                retries=3,  # mimo 偶发返回空内容，自动重试
+            )
 
             # 解析 LLM 输出的 JSON
             content = response.content

@@ -3,12 +3,13 @@
 负责分析参考模板风格、生成 HTML 模板、渲染最终 PDF
 """
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
 
-from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import SystemMessage, HumanMessage
+from llm_factory import create_llm
 
 from models.state import AgentState, StyleTemplate
 from config import settings
@@ -69,7 +70,14 @@ async def typesetting_node(state: dict[str, Any]) -> dict[str, Any]:
     }
 
     if not questions:
-        updates["errors"] = state.get("errors", []) + ["没有可排版的题目"]
+        # 终态必须显式设置为 failed，否则任务停留在 running，前端永久卡在 82%
+        upstream_errors = state.get("errors", [])
+        updates["errors"] = upstream_errors + ["没有可排版的题目"]
+        updates["status"] = "failed"
+        updates["message"] = (
+            "排版失败：" + "；".join(upstream_errors) if upstream_errors
+            else "排版失败：上游未生成有效题目（请检查检索/教研环节，并确认已配置可用的 LLM API Key）"
+        )
         return updates
 
     # === Step 1: 分析风格模板 ===
@@ -98,11 +106,15 @@ async def typesetting_node(state: dict[str, Any]) -> dict[str, Any]:
     updates["progress"] = 92.0
 
     # === Step 4: 生成 PDF ===
+    # WeasyPrint 是同步阻塞调用，放到线程里执行，避免冻结事件循环（含 SSE 进度轮询）
     updates["message"] = "正在生成 PDF..."
-    pdf_result = pdf_render_tool(html_content=html, title=title)
+    import asyncio
+    pdf_result = await asyncio.to_thread(pdf_render_tool, html_content=html, title=title)
 
     if "error" in pdf_result:
+        # 终态必须显式设置为 failed，否则任务停留在 running，前端永久卡住
         updates["errors"] = state.get("errors", []) + [pdf_result["error"]]
+        updates["status"] = "failed"
         updates["message"] = f"PDF 生成失败: {pdf_result['error']}"
     else:
         updates["output_pdf_path"] = pdf_result["path"]
@@ -134,18 +146,16 @@ async def _analyze_style(template_paths: list[str]) -> dict:
             return {}
 
         # 用 LLM 分析风格
-        llm = ChatAnthropic(
-            model=settings.llm_model,
-            api_key=settings.anthropic_api_key,
-            temperature=0.2,
-            max_tokens=1024,
-        )
+        llm = create_llm(temperature=0.2, max_tokens=1024)
 
         combined_text = "\n---\n".join(template_texts)
-        response = await llm.ainvoke([
-            SystemMessage(content=STYLE_ANALYSIS_PROMPT),
-            HumanMessage(content=f"以下是参考模板的文本内容：\n\n{combined_text}"),
-        ])
+        response = await asyncio.wait_for(
+            llm.ainvoke([
+                SystemMessage(content=STYLE_ANALYSIS_PROMPT),
+                HumanMessage(content=f"以下是参考模板的文本内容：\n\n{combined_text}"),
+            ]),
+            timeout=30,
+        )
 
         content = response.content
         if "```json" in content:

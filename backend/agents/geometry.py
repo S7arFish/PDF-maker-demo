@@ -3,16 +3,74 @@
 负责识别需要配图的题目，调用绘图引擎生成几何图形（含辅助线）
 """
 
+import asyncio
 import json
+import re
 from typing import Any
 
-from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import SystemMessage, HumanMessage
+from llm_factory import create_llm
 
 from models.state import AgentState, Question, FigureSpec
 from config import settings
 from tools.geometry_drawer import geometry_draw_tool
 from prompts.geometry_prompt import GEOMETRY_SYSTEM_PROMPT, GEOMETRY_USER_PROMPT
+
+
+def _extract_json(text: str) -> dict | None:
+    """从 LLM 输出中提取 JSON，支持多种格式和容错"""
+    if not text:
+        return None
+
+    # 方法1：提取 ```json ... ``` 代码块
+    match = re.search(r'```json\s*(.*?)\s*```', text, re.DOTALL)
+    if match:
+        try:
+            return json.loads(match.group(1).strip())
+        except json.JSONDecodeError:
+            pass
+
+    # 方法2：提取 ``` ... ``` 代码块
+    match = re.search(r'```\s*(.*?)\s*```', text, re.DOTALL)
+    if match:
+        try:
+            return json.loads(match.group(1).strip())
+        except json.JSONDecodeError:
+            pass
+
+    # 方法3：提取 { ... } 最外层 JSON 对象
+    # 找到第一个 { 和最后一个 }
+    start = text.find('{')
+    end = text.rfind('}')
+    if start != -1 and end != -1 and end > start:
+        raw = text[start:end + 1]
+        # 清理常见问题
+        # 移除尾随逗号（,} 或 ,]）
+        raw = re.sub(r',\s*([}\]])', r'\1', raw)
+        # 移除单行注释 // ...
+        raw = re.sub(r'//[^\n]*', '', raw)
+        # 移除多行注释 /* ... */
+        raw = re.sub(r'/\*.*?\*/', '', raw, flags=re.DOTALL)
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            pass
+
+    # 方法4：尝试修复常见 JSON 错误
+    if start != -1 and end != -1:
+        raw = text[start:end + 1]
+        # 替换单引号为双引号
+        raw = raw.replace("'", '"')
+        # 修复未加引号的键名
+        raw = re.sub(r'(\w+)\s*:', r'"\1":', raw)
+        # 移除尾随逗号
+        raw = re.sub(r',\s*([}\]])', r'\1', raw)
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            pass
+
+    return None
 
 
 async def geometry_node(state: dict[str, Any]) -> dict[str, Any]:
@@ -45,12 +103,7 @@ async def geometry_node(state: dict[str, Any]) -> dict[str, Any]:
     updates["message"] = f"发现 {len(geo_questions)} 道需要配图的题目，正在生成图形..."
 
     try:
-        llm = ChatAnthropic(
-            model=settings.llm_model,
-            api_key=settings.anthropic_api_key,
-            temperature=0.2,
-            max_tokens=2048,
-        )
+        llm = create_llm(temperature=0.2, max_tokens=2048)
     except Exception as e:
         updates["errors"] = state.get("errors", []) + [f"LLM 初始化失败: {str(e)}"]
         updates["progress"] = 80.0
@@ -72,18 +125,23 @@ async def geometry_node(state: dict[str, Any]) -> dict[str, Any]:
                 solution=q.get("solution", ""),
             )
 
-            response = await llm.ainvoke([
-                SystemMessage(content=GEOMETRY_SYSTEM_PROMPT),
-                HumanMessage(content=user_prompt),
-            ])
+            response = await asyncio.wait_for(
+                llm.ainvoke([
+                    SystemMessage(content=GEOMETRY_SYSTEM_PROMPT),
+                    HumanMessage(content=user_prompt),
+                ]),
+                timeout=60,  # 60秒超时
+            )
 
             content = response.content
-            if "```json" in content:
-                content = content.split("```json")[1].split("```")[0]
-            elif "```" in content:
-                content = content.split("```")[1].split("```")[0]
+            figure_spec = _extract_json(content)
 
-            figure_spec = json.loads(content.strip())
+            if figure_spec is None:
+                updates["errors"] = state.get("errors", []) + [
+                    f"题目 {q.get('id', i)} 几何参数 JSON 解析失败"
+                ]
+                processed.append(q)
+                continue
 
             # 绘制基础图形
             result = geometry_draw_tool(

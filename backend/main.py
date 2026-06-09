@@ -15,6 +15,7 @@ from config import settings
 from api.tasks import router as tasks_router
 from api.upload import router as upload_router
 from api.stream import router as stream_router
+from api.config import router as config_router
 
 
 app = FastAPI(
@@ -41,6 +42,7 @@ app.add_middleware(
 app.include_router(tasks_router)
 app.include_router(upload_router)
 app.include_router(stream_router)
+app.include_router(config_router)
 
 
 @app.get("/")

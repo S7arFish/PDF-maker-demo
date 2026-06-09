@@ -9,6 +9,8 @@ import type {
   UploadResponse,
   SSEProgressEvent,
   SSECompleteEvent,
+  AppConfig,
+  AppConfigUpdate,
 } from '../types';
 
 // 开发环境通过 vite proxy 转发，生产环境直连
@@ -110,4 +112,16 @@ export function getPDFPreviewUrl(taskId: string): string {
 
 export function getPDFDownloadUrl(taskId: string): string {
   return `${BASE_URL}/api/v1/tasks/${taskId}/download`;
+}
+
+// ===== 配置管理 =====
+
+export async function getConfig(): Promise<AppConfig> {
+  const { data } = await client.get<AppConfig>('/api/v1/config');
+  return data;
+}
+
+export async function updateConfig(updates: AppConfigUpdate): Promise<AppConfig> {
+  const { data } = await client.put<AppConfig>('/api/v1/config', updates);
+  return data;
 }

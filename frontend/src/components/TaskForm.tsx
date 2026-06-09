@@ -35,6 +35,7 @@ interface Props {
 export default function TaskForm({ onSubmit, loading }: Props) {
   const [form] = Form.useForm();
   const [mode, setMode] = useState<DataSourceMode>('web_search');
+  const [questionCount, setQuestionCount] = useState(10);
   const [paperFileId, setPaperFileId] = useState<string>('');
   const [templateFileIds, setTemplateFileIds] = useState<string[]>([]);
   const [paperUploading, setPaperUploading] = useState(false);
@@ -144,6 +145,11 @@ export default function TaskForm({ onSubmit, loading }: Props) {
           difficulty: 'medium',
           question_count: 10,
         }}
+        onValuesChange={(changedValues) => {
+          if (changedValues.question_count !== undefined) {
+            setQuestionCount(changedValues.question_count);
+          }
+        }}
         size="middle"
       >
         {/* 数据源 */}
@@ -206,7 +212,7 @@ export default function TaskForm({ onSubmit, loading }: Props) {
           />
         </Form.Item>
 
-        <Form.Item name="question_count" label="题目数量">
+        <Form.Item name="question_count" label={`题目数量：${questionCount} 题`}>
           <Slider min={3} max={20} marks={{ 3: '3', 10: '10', 20: '20' }} />
         </Form.Item>
 

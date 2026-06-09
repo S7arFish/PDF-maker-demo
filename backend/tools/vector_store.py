@@ -3,10 +3,12 @@
 支持题库的导入、检索、管理
 """
 
+from __future__ import annotations
+
 import json
 import hashlib
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import chromadb
 from sentence_transformers import SentenceTransformer
@@ -14,8 +16,8 @@ from sentence_transformers import SentenceTransformer
 from config import settings
 
 # 全局 embedding 模型（首次加载较慢，后续复用）
-_embedding_model: SentenceTransformer | None = None
-_chroma_client: chromadb.PersistentClient | None = None
+_embedding_model: Optional[SentenceTransformer] = None
+_chroma_client: Optional[Any] = None
 
 
 def _get_embedding_model() -> SentenceTransformer:

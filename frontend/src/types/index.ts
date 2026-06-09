@@ -46,3 +46,48 @@ export interface SSECompleteEvent {
 }
 
 export type DataSourceMode = 'web_search' | 'local_db' | 'ocr_upload';
+
+/** LLM 提供商 */
+export type LLMProvider = 'anthropic' | 'openai' | 'deepseek' | 'ollama' | 'google' | 'mimo' | 'custom';
+
+/** 应用配置（来自后端 /api/v1/config） */
+export interface AppConfig {
+  llm_provider: LLMProvider;
+  llm_model: string;
+  llm_temperature: number;
+  llm_max_tokens: number;
+  anthropic_api_key: string;
+  openai_api_key: string;
+  deepseek_api_key: string;
+  google_api_key: string;
+  mimo_api_key: string;
+  custom_provider_name: string;
+  custom_api_key: string;
+  custom_base_url: string;
+  tavily_api_key: string;
+  mathpix_app_id: string;
+  mathpix_app_key: string;
+  host: string;
+  port: number;
+}
+
+/** 配置更新请求（所有字段可选） */
+export interface AppConfigUpdate {
+  llm_provider?: LLMProvider;
+  llm_model?: string;
+  llm_temperature?: number;
+  llm_max_tokens?: number;
+  anthropic_api_key?: string;
+  openai_api_key?: string;
+  deepseek_api_key?: string;
+  google_api_key?: string;
+  mimo_api_key?: string;
+  custom_provider_name?: string;
+  custom_api_key?: string;
+  custom_base_url?: string;
+  tavily_api_key?: string;
+  mathpix_app_id?: string;
+  mathpix_app_key?: string;
+  host?: string;
+  port?: number;
+}

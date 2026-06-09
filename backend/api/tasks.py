@@ -144,11 +144,26 @@ async def _run_graph(task_id: str, initial_state: dict):
 
         # 最终状态
         final_state = initial_state
-        task["status"] = final_state.get("status", "completed")
         task["progress"] = final_state.get("progress", 100.0)
         task["message"] = final_state.get("message", "完成")
         task["output_pdf_path"] = final_state.get("output_pdf_path")
         task["state"] = final_state
+
+        # 安全兜底：图已执行结束，任务绝不能停留在 running/pending，
+        # 否则 SSE 会无限轮询，前端永远卡在“生成中”（典型表现：卡在 82%）。
+        status = final_state.get("status", "")
+        if status in ("completed", "failed"):
+            task["status"] = status
+        elif final_state.get("output_pdf_path"):
+            task["status"] = "completed"
+            task["progress"] = 100.0
+        else:
+            task["status"] = "failed"
+            errors = task.get("errors", [])
+            task["message"] = (
+                "生成失败：" + "；".join(errors) if errors
+                else "生成失败：未产出 PDF（上游未生成有效题目，请检查检索/教研环节及 API Key 配置）"
+            )
 
     except Exception as e:
         task["status"] = "failed"

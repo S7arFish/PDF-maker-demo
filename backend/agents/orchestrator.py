@@ -3,13 +3,14 @@
 负责解析用户意图、路由到正确的数据源、协调整个流水线
 """
 
+import asyncio
 import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import SystemMessage, HumanMessage
+from llm_factory import create_llm, ainvoke_with_retry
 
 from models.state import AgentState
 from config import settings
@@ -71,12 +72,7 @@ async def orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
 
     # 用 LLM 增强关键词（可选步骤）
     try:
-        llm = ChatAnthropic(
-            model=settings.llm_model,
-            api_key=settings.anthropic_api_key,
-            temperature=0.3,
-            max_tokens=512,
-        )
+        llm = create_llm(temperature=0.3, max_tokens=512)
 
         enhance_prompt = f"""请根据以下需求，生成 2-3 个优化的搜索关键词，用于联网搜索初中数学真题：
 年级：{user_input.get('grade', '初二')}
@@ -85,10 +81,16 @@ async def orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
 
 只输出 JSON 数组，例如：["初二 全等三角形 中考真题 2024", "全等三角形 SAS 判定 例题"]"""
 
-        response = await llm.ainvoke([
-            SystemMessage(content="你是搜索关键词优化助手。只输出 JSON 数组。"),
-            HumanMessage(content=enhance_prompt),
-        ])
+        response = await ainvoke_with_retry(
+            llm,
+            [
+                SystemMessage(content="你是搜索关键词优化助手。只输出 JSON 数组。"),
+                HumanMessage(content=enhance_prompt),
+            ],
+            timeout=30,
+            retries=2,
+            retry_on_timeout=False,  # 关键词增强是可选步骤，超时直接跳过用默认关键词，不让用户多等
+        )
 
         keywords = json.loads(response.content)
         updates["user_input"] = {**user_input, "search_keywords": keywords}

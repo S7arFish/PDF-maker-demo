@@ -47,6 +47,8 @@ export default function TaskProgress({
   onPreview,
 }: Props) {
   const currentStageIndex = AGENT_STAGES.findIndex((s) => s.key === currentAgent);
+  const safeErrors = errors ?? [];          // 防御：errors 可能为 undefined（旧后端事件缺字段）
+  const safeProgress = Number.isFinite(progress) ? progress : 0;
 
   const getStatusIcon = (stageIndex: number) => {
     if (status === 'failed' && stageIndex === currentStageIndex) {
@@ -85,7 +87,7 @@ export default function TaskProgress({
       {/* 总进度条 */}
       <div style={{ marginBottom: 24 }}>
         <Progress
-          percent={Math.round(progress)}
+          percent={Math.round(safeProgress)}
           status={status === 'failed' ? 'exception' : status === 'completed' ? 'success' : 'active'}
           strokeColor={{
             '0%': '#108ee9',
@@ -115,7 +117,7 @@ export default function TaskProgress({
       />
 
       {/* 错误信息 */}
-      {errors.length > 0 && (
+      {safeErrors.length > 0 && (
         <Alert
           type="warning"
           showIcon
@@ -123,8 +125,8 @@ export default function TaskProgress({
           message="执行过程中的警告"
           description={
             <ul style={{ margin: 0, paddingLeft: 16 }}>
-              {errors.map((err, i) => (
-                <li key={i}>{err}</li>
+              {safeErrors.map((err, i) => (
+                <li key={i}>{String(err)}</li>
               ))}
             </ul>
           }

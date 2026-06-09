@@ -3,11 +3,12 @@
 负责调用 Mathpix OCR 解析上传的试卷，提取结构化题目
 """
 
+import asyncio
 import json
 from typing import Any
 
-from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import SystemMessage, HumanMessage
+from llm_factory import create_llm
 
 from models.state import AgentState
 from config import settings
@@ -53,19 +54,17 @@ async def ocr_node(state: dict[str, Any]) -> dict[str, Any]:
 
     # 用 LLM 结构化拆分题目
     try:
-        llm = ChatAnthropic(
-            model=settings.llm_model,
-            api_key=settings.anthropic_api_key,
-            temperature=0.2,
-            max_tokens=4096,
-        )
+        llm = create_llm(temperature=0.2, max_tokens=4096)
 
         user_prompt = OCR_USER_PROMPT.format(ocr_text=ocr_text[:8000], grade=grade)
 
-        response = await llm.ainvoke([
-            SystemMessage(content=OCR_SYSTEM_PROMPT),
-            HumanMessage(content=user_prompt),
-        ])
+        response = await asyncio.wait_for(
+            llm.ainvoke([
+                SystemMessage(content=OCR_SYSTEM_PROMPT),
+                HumanMessage(content=user_prompt),
+            ]),
+            timeout=60,
+        )
 
         content = response.content
         if "```json" in content:

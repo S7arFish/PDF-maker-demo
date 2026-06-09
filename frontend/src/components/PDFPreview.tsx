@@ -43,7 +43,7 @@ export default function PDFPreview({ pdfUrl, downloadUrl, title, onClose }: Prop
           )}
         </Space>
       }
-      bodyStyle={{ padding: 0, height: 'calc(100vh - 200px)' }}
+      styles={{ body: { padding: 0, height: 'calc(100vh - 200px)' } }}
     >
       <iframe
         src={pdfUrl}
