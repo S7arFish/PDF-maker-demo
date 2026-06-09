@@ -213,7 +213,7 @@ export default function TaskForm({ onSubmit, loading }: Props) {
         </Form.Item>
 
         <Form.Item name="question_count" label={`题目数量：${questionCount} 题`}>
-          <Slider min={3} max={20} marks={{ 3: '3', 10: '10', 20: '20' }} />
+          <Slider min={3} max={40} marks={{ 3: '3', 10: '10', 20: '20', 40: '40' }} />
         </Form.Item>
 
         <Form.Item name="title" label="学案标题（可选）">
